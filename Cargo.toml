@@ -2,6 +2,7 @@
 name = "lockzippy"
 version = "0.0.2"
 edition = "2021"
+rust-version = "1.89"
 description = "Pure-Rust AES-256 encrypt/decrypt for 7z archives, part of the 8z umbrella"
 license = "Zlib"
 repository = "https://github.com/JackDanger/lockzippy"
@@ -11,10 +12,15 @@ build = "build.rs"
 [dependencies]
 thiserror = "1"
 # RustCrypto backend for AES-256-CBC and SHA-256 KDF (7z spec).
-aes = "0.8"
-sha2 = "0.10"
-cbc = { version = "0.1", features = ["std"] }
-cipher = "0.4"
+# aes 0.9 / sha2 0.11 read the CPU feature bits at runtime on aarch64 (ARMv8
+# AES / SHA2 instructions) and x86 (AES-NI / SHA-NI). aes 0.8 needed
+# `--cfg aes_armv8` and sha2 0.10 its `asm` feature for that on aarch64, so the
+# family's default builds ran software AES + SHA-256 there — see
+# docs/AES_DECODE_ATTRIBUTION.md.
+aes = "0.9"
+sha2 = "0.11"
+cbc = "0.2"
+cipher = "0.5"
 # Random IV generation for AES encryption.
 getrandom = "0.2"
 

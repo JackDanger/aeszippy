@@ -26,7 +26,7 @@ use crate::error::{LockzippyError, LockzippyResult};
 
 use aes::Aes256;
 use cbc::Encryptor;
-use cipher::{block_padding::NoPadding, BlockEncryptMut, KeyIvInit};
+use cipher::{block_padding::NoPadding, BlockModeEncrypt, KeyIvInit};
 
 /// The number of KDF rounds 7zz uses by default: `2^19 = 524288`.
 const DEFAULT_NUM_CYCLES_POWER: u8 = 19;
@@ -69,7 +69,7 @@ pub fn encrypt_aes256_cbc(
     buf[..plaintext.len()].copy_from_slice(plaintext);
 
     Encryptor::<Aes256>::new(key.into(), iv.into())
-        .encrypt_padded_mut::<NoPadding>(&mut buf, padded_len)
+        .encrypt_padded::<NoPadding>(&mut buf, padded_len)
         .map_err(|e| LockzippyError::DecryptError(format!("AES encrypt error: {e}")))?;
 
     Ok(buf)

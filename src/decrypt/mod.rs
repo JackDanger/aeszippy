@@ -49,7 +49,7 @@ use crate::error::{LockzippyError, LockzippyResult};
 
 use aes::Aes256;
 use cbc::Decryptor;
-use cipher::{block_padding::NoPadding, BlockDecryptMut, KeyIvInit};
+use cipher::{block_padding::NoPadding, BlockModeDecrypt, KeyIvInit};
 use sha2::{Digest, Sha256};
 
 // ── Properties parsing ────────────────────────────────────────────────────────
@@ -188,7 +188,7 @@ pub fn decrypt_aes256_cbc(
 
     let mut buf = ciphertext.to_vec();
     Decryptor::<Aes256>::new(key.into(), iv.into())
-        .decrypt_padded_mut::<NoPadding>(&mut buf)
+        .decrypt_padded::<NoPadding>(&mut buf)
         .map_err(LockzippyError::decrypt)?;
 
     Ok(buf)
@@ -224,7 +224,7 @@ mod tests {
     fn aes_cbc_round_trip() {
         use aes::Aes256;
         use cbc::Encryptor;
-        use cipher::{block_padding::NoPadding, BlockEncryptMut, KeyIvInit};
+        use cipher::{block_padding::NoPadding, BlockModeEncrypt, KeyIvInit};
 
         let key = [0x42u8; 32];
         let iv = [0x13u8; 16];
@@ -232,7 +232,7 @@ mod tests {
 
         let mut enc_buf = plaintext;
         Encryptor::<Aes256>::new(&key.into(), &iv.into())
-            .encrypt_padded_mut::<NoPadding>(&mut enc_buf, 32)
+            .encrypt_padded::<NoPadding>(&mut enc_buf, 32)
             .unwrap();
 
         let decrypted = decrypt_aes256_cbc(&enc_buf, &key, &iv).unwrap();
