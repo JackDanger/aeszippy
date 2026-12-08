@@ -33,5 +33,8 @@ pub mod decrypt;
 pub mod encrypt;
 pub mod error;
 
+#[cfg(feature = "ffi-anchor")]
+pub mod ffi_anchor;
+
 #[cfg(test)]
 mod tests;

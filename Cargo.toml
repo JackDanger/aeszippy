@@ -9,6 +9,19 @@ repository = "https://github.com/JackDanger/lockzippy"
 authors = ["Jack Danger Canty"]
 build = "build.rs"
 
+# The FFI anchors (vendored OpenSSL / mbedTLS / tiny-AES) are dev-only
+# measurement oracles for the confidence audit; the production path stays pure
+# Rust. See study/confidence-audit-lockzippy.md.
+exclude = ["external/", "ffi/", "study/"]
+
+[features]
+# Build vendored competitor C (external/ submodules) as bench oracles and
+# third-party byte-identity gate. Requires `git submodule update --init`.
+ffi-anchor = ["dep:cc"]
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
 [dependencies]
 thiserror = "1"
 # RustCrypto backend for AES-256-CBC and SHA-256 KDF (7z spec).
@@ -30,3 +43,7 @@ criterion = { version = "0.5", features = ["html_reports"] }
 [[bench]]
 name = "decrypt"
 harness = false
+
+[[example]]
+name = "conf_audit"
+required-features = ["ffi-anchor"]

@@ -194,6 +194,33 @@ pub fn decrypt_aes256_cbc(
     Ok(buf)
 }
 
+/// Zero-copy variant of [`decrypt_aes256_cbc`]: decrypt `buf` in place.
+///
+/// Skips the `to_vec()` copy the Vec-returning API needs — the fast path for
+/// pipelines that already own the ciphertext buffer. Length semantics are
+/// the same: `buf.len()` must be a multiple of 16, no unpadding is done, and
+/// the plaintext replaces the ciphertext in place.
+///
+/// # Errors
+///
+/// Returns [`LockzippyError::InvalidCiphertextLength`] if `buf.len()` is not
+/// a multiple of 16, or the inner AES error otherwise.
+pub fn decrypt_aes256_cbc_in_place(
+    buf: &mut [u8],
+    key: &[u8; 32],
+    iv: &[u8; 16],
+) -> LockzippyResult<()> {
+    if !buf.len().is_multiple_of(16) {
+        return Err(LockzippyError::InvalidCiphertextLength(buf.len()));
+    }
+
+    Decryptor::<Aes256>::new(key.into(), iv.into())
+        .decrypt_padded::<NoPadding>(buf)
+        .map_err(LockzippyError::decrypt)?;
+
+    Ok(())
+}
+
 /// All-in-one: parse AES properties, derive key from password, and decrypt.
 ///
 /// This is the main entry point for 7zippy's AES pipeline integration.
