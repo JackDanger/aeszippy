@@ -7,12 +7,13 @@ AES-lane decode is at parity with 7zz on aarch64 since the move to runtime-dispa
 | Piece | Status |
 |---|---|
 | KDF (SHA-256 with NumCyclesPower) | ✅ |
-| AES-256-CBC decrypt | ✅ |
+| AES-256-CBC decrypt | ✅ (zero-copy `decrypt_aes256_cbc_in_place` added by the confidence audit) |
 | Properties parsing | ✅ |
 | Oracle (decrypt 7zz-generated archive) | ✅ (verified in Python; see 7zippy layer5_cross) |
 | Encrypt (AES-256-CBC) | ✅ (0.0.2) |
+| Confidence audit vs vendored C oracles (OpenSSL/mbedTLS/tiny-AES) | ✅ receipt: [study/confidence-audit-lockzippy.md](study/confidence-audit-lockzippy.md) — KDF and CBC-decrypt ours-under vs all competitors; CBC-encrypt ties mbedTLS, 1.40× behind OpenSSL hand asm (mechanism + NO-GO receipt) |
 | Streaming decrypt | ⬜ |
-| Bench | 🟡 criterion benches + `examples/aes_attrib` (KDF / CBC walls) |
+| Bench | 🟡 criterion benches + `examples/aes_attrib` (KDF / CBC walls) + `examples/conf_audit` (ffi-anchor, bench-only) |
 | Fuzz | ⬜ |
 
 **Backend:** RustCrypto `aes = "0.9"`, `sha2 = "0.11"`, `cbc = "0.2"`, `cipher = "0.5"`. These pick ARMv8 AES/SHA2

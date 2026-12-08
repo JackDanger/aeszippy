@@ -1,0 +1,16 @@
+kdf pw=7zippy-census power=19 reps=9
+  ours    median=16.60ms min=16.49 max=18.74
+  openssl median=19.68ms min=19.64 max=22.80
+  mbedtls median=66.24ms min=65.77 max=77.12
+cbc-dec bytes=16777216 reps=7 file=/tmp/lockzippy-conf/cbc16m.bin
+  ours-vec  median=2.91ms min=2.85 max=9.69   5773MB/s
+  ours-inplace median=2.16ms min=2.15 max=2.58   7752MB/s
+  openssl   median=2.93ms min=2.92 max=3.09   5734MB/s
+  mbedtls   median=7.78ms min=7.72 max=8.28   2157MB/s
+  tiny-aes  median=823.41ms min=807.84 max=876.18     20MB/s
+cbc-enc bytes=16777216 reps=7 file=/tmp/lockzippy-conf/cbc16m.bin
+  ours-vec  median=17.22ms min=17.14 max=23.78    975MB/s
+  ours-inplace median=16.18ms min=16.16 max=16.42   1037MB/s
+  openssl   median=11.60ms min=11.53 max=11.80   1446MB/s
+  mbedtls   median=17.30ms min=17.22 max=17.36    970MB/s
+  tiny-aes  median=456.35ms min=456.07 max=464.78     37MB/s

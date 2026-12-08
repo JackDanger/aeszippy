@@ -240,6 +240,7 @@ fn section_cbc(dec: bool, path: &str, reps: usize) {
     );
     // The in-place production entry must match the Vec API byte-for-byte.
     let mut ct_inplace = vec![0u8; ct.len()];
+    ct_inplace.copy_from_slice(&ct);
     encrypt_aes256_cbc_in_place(&mut ct_inplace, ct.len(), &key, &iv)
         .expect("our encrypt in place");
     assert_eq!(
