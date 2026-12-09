@@ -5,8 +5,8 @@
 //! `aes 0.9` / `sha2 0.11` (runtime ARMv8 AES/SHA2 dispatch). Any backend
 //! change must keep these exact bytes. The NIST vector is externally sourced.
 
-use crate::decrypt::{decrypt_7z, decrypt_aes256_cbc, derive_key};
-use crate::encrypt::encrypt_aes256_cbc;
+use crate::decrypt::{decrypt_7z, decrypt_aes256_cbc, decrypt_aes256_cbc_in_place, derive_key};
+use crate::encrypt::{encrypt_aes256_cbc, encrypt_aes256_cbc_in_place};
 use sha2::{Digest, Sha256};
 
 fn hex(b: &[u8]) -> String {
@@ -97,4 +97,60 @@ fn nist_sp800_38a_cbc_aes256_decrypt() {
         hex(&pt),
         "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
     );
+}
+
+/// The in-place path must produce the same bytes as the Vec-returning API
+/// (byte-identity gate for the added zero-copy entry points).
+#[test]
+fn in_place_round_trip_matches_allocating_api() {
+    let key = derive_key("7zippy-census", &[], 10);
+    let iv = [0x5au8; 16];
+    let fixture = fixture();
+
+    // Decrypt: in-place result equals the allocating API bit-for-bit.
+    let ours_vec = decrypt_aes256_cbc(&fixture, &key, &iv).unwrap();
+    let mut in_place = fixture.clone();
+    decrypt_aes256_cbc_in_place(&mut in_place, &key, &iv).unwrap();
+    assert_eq!(in_place, ours_vec);
+
+    // Encrypt round trip: in-place ciphertext equals the allocating API on
+    // an unaligned (zero-padded) length, and decrypts back exactly.
+    let ours_ct = encrypt_aes256_cbc(&fixture, &key, &iv).unwrap();
+    let padded_len = ours_ct.len();
+    let mut buf = vec![0u8; padded_len];
+    buf[..fixture.len()].copy_from_slice(&fixture);
+    encrypt_aes256_cbc_in_place(&mut buf, fixture.len(), &key, &iv).unwrap();
+    assert_eq!(buf, ours_ct);
+
+    // The encrypt_in_place output decrypts (in place) to the fixture.
+    decrypt_aes256_cbc_in_place(&mut buf, &key, &iv).unwrap();
+    assert_eq!(buf[..fixture.len()], fixture);
+}
+
+/// Odd lengths exercise the zero-padding + alignment gates of the in-place
+/// encrypt path.
+#[test]
+fn in_place_encrypt_odd_lengths_are_zero_padded() {
+    let key = derive_key("7zippy-pads", &[], 1);
+    let iv = [0x33u8; 16];
+    for msg_len in [1usize, 15, 17, 33] {
+        let msg: Vec<u8> = (0..msg_len).map(|i| (i % 251) as u8).collect();
+        let padded_len = msg_len.div_ceil(16) * 16;
+        let mut buf = vec![0u8; padded_len];
+        buf[..msg_len].copy_from_slice(&msg);
+        encrypt_aes256_cbc_in_place(&mut buf, msg_len, &key, &iv).unwrap();
+
+        let expected = encrypt_aes256_cbc(&msg, &key, &iv).unwrap();
+        assert_eq!(buf, expected, "msg_len={msg_len}");
+    }
+    // Non-block-aligned buffer; odd msg_len within it must be rejected.
+    let mut odd = vec![0u8; 20];
+    assert!(matches!(
+        encrypt_aes256_cbc_in_place(&mut odd, 3, &key, &iv),
+        Err(crate::error::LockzippyError::InvalidCiphertextLength(20))
+    ));
+    assert!(matches!(
+        decrypt_aes256_cbc_in_place(&mut odd, &key, &iv),
+        Err(crate::error::LockzippyError::InvalidCiphertextLength(20))
+    ));
 }

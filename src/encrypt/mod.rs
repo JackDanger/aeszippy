@@ -26,7 +26,7 @@ use crate::error::{LockzippyError, LockzippyResult};
 
 use aes::Aes256;
 use cbc::Encryptor;
-use cipher::{block_padding::NoPadding, BlockModeEncrypt, KeyIvInit};
+use cipher::{block_padding::NoPadding, block_padding::ZeroPadding, BlockModeEncrypt, KeyIvInit};
 
 /// The number of KDF rounds 7zz uses by default: `2^19 = 524288`.
 const DEFAULT_NUM_CYCLES_POWER: u8 = 19;
@@ -73,6 +73,38 @@ pub fn encrypt_aes256_cbc(
         .map_err(|e| LockzippyError::DecryptError(format!("AES encrypt error: {e}")))?;
 
     Ok(buf)
+}
+
+/// Zero-copy variant of [`encrypt_aes256_cbc`]: encrypt in place.
+///
+/// `buf[..msg_len]` holds the plaintext; `buf.len()` must be a multiple of
+/// 16, and the zero padding (the 7z convention) fills `buf[msg_len..]`
+/// before encryption. The ciphertext replaces the buffer contents, so the
+/// caller-side copy and page-fault costs of `encrypt_aes256_cbc` are gone.
+///
+/// # Errors
+///
+/// Returns [`LockzippyError::InvalidCiphertextLength`] if `buf.len()` is not
+/// a multiple of 16 or `msg_len` exceeds `buf.len()`, or the inner AES error
+/// otherwise.
+pub fn encrypt_aes256_cbc_in_place(
+    buf: &mut [u8],
+    msg_len: usize,
+    key: &[u8; 32],
+    iv: &[u8; 16],
+) -> LockzippyResult<()> {
+    if !buf.len().is_multiple_of(16) || msg_len > buf.len() {
+        return Err(LockzippyError::InvalidCiphertextLength(buf.len()));
+    }
+
+    // ZeroPadding fills buf[msg_len..] up to the block boundary with the
+    // zeros the 7z convention pads with; msg_len == buf.len() short-circuits
+    // to plain CBC (NoPadding-equivalent).
+    Encryptor::<Aes256>::new(key.into(), iv.into())
+        .encrypt_padded::<ZeroPadding>(buf, msg_len)
+        .map_err(|e| LockzippyError::DecryptError(format!("AES encrypt error: {e}")))?;
+
+    Ok(())
 }
 
 /// Build the AES properties blob matching the format 7zz expects.

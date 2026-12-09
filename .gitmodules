@@ -1,0 +1,9 @@
+[submodule "external/tiny-AES-c"]
+	path = external/tiny-AES-c
+	url = https://github.com/kokke/tiny-AES-c
+[submodule "external/mbedtls"]
+	path = external/mbedtls
+	url = https://github.com/Mbed-TLS/mbedtls
+[submodule "external/openssl"]
+	path = external/openssl
+	url = https://github.com/openssl/openssl
