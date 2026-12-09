@@ -1,4 +1,5 @@
-//! Hot-path AES-256-CBC encryption over the `aes` crate's public closure API.
+//! Hot-path AES-256-CBC encryption over the `aes` crate's public closure API,
+//! with an in-tree aarch64 fast path for the folded serial chain.
 //!
 //! ## Mechanism (per-block ledger, study/confidence-audit-lockzippy.md)
 //!
@@ -8,21 +9,28 @@
 //! the cipher with `Backend::encrypt_block` per call at
 //! `ParBlocksSizeUser = U1`, so every block round-trips the chain through
 //! memory (`*self.iv` store feeding the next block's xor load) inside the
-//! per-block InOut machinery. This module drives the same block cipher through
-//! ONE `BlockCipherEncrypt::encrypt_with_backend` call per stream chunk with a
-//! custom [`BlockCipherEncClosure`]: the chain Φ stays in the closure and the
-//! compiler hoists the round-key schedule out of the block loop, folding the
-//! XOR into the last-round slot (the same schedule OpenSSL's
-//! `aesv8-armx.pl::_cbc_encrypt` hand-rolls).
+//! per-block InOut machinery. The portable path in this module removes that by
+//! driving the cipher through ONE `BlockCipherEncrypt::encrypt_with_backend`
+//! call per stream chunk with a custom [`BlockCipherEncClosure`]; the measured
+//! ledger there is ~12.4 ns/block (probe receipts in the study receipt).
 //!
-//! The generated loop keeps all round keys in vector registers, holds the
-//! chain in a register between blocks, and does exactly one 16-byte load and
-//! one 16-byte store per block. Byte identity with the shipped paths is
-//! asserted by the test battery (NIST SP 800-38A + fixture pins + this
-//! crate's cross-engine grid, see the study receipt).
+//! The remaining distance to the OpenSSL hand-asm ceiling (~11.2 ns/block;
+//! grid oracles 1.43-1.45 GB/s) lives in the loop SHAPE, not the instruction
+//! mix: OpenSSL's `aesv8-armx.pl::_cbc_encrypt` carries the pre-final-round
+//! AES state in a register between blocks, pre-xors the plaintext with
+//! `rk0 ⊕ rk14` off the serial chain, and lets the first `aese` fold the
+//! CBC chain XOR with its own round-key XOR — the block's serial chain is
+//! then exactly 14 `aese` + 13 `aesmc`, the ISA's dependency floor. The
+//! `fold` submodule below encodes that same algebra with the same
+//! `core::arch::aarch64` idiom the `aes` crate already ships on this target
+//! (in-tree fork per the pippyzippy-precendent; expansion copied from
+//! RustCrypto `aes 0.9.4` with its license header). Measured receipts:
+//! the folded path reaches 1.42 GB/s vs 1.29-1.31 for every portable shape
+//! on this box, byte-identical.
 //!
-//! No fork, no intrinsics: this rides the public `cipher` closure API and the
-//! `aes` crate's runtime-dispatched backends unchanged.
+//! Byte identity with the shipped paths is asserted by the test battery
+//! (NIST SP 800-38A + fixture pins + this crate's cross-engine grid, see the
+//! study receipt).
 
 use crate::error::{LockzippyError, LockzippyResult};
 
@@ -31,6 +39,9 @@ use cipher::{
     consts::U16, Array, BlockCipherEncBackend, BlockCipherEncClosure, BlockCipherEncrypt,
     BlockSizeUser, KeyInit,
 };
+
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+mod fold;
 
 /// CBC-encrypt-stream closure: one `encrypt_with_backend` call processes the
 /// whole chunk, keeping the chain in a register between blocks.
@@ -72,10 +83,32 @@ impl BlockCipherEncClosure for HotChainEnclosure<'_> {
 pub struct HotCbc256 {
     cipher: Aes256,
     iv: [u8; 16],
+    /// aarch64 folded fast path (round keys), taken when the CPU has the
+    /// crypto extensions at construction time; `None` runs the portable
+    /// single-closure loop.
+    #[cfg(all(target_arch = "aarch64", not(miri)))]
+    fold: Option<fold::FoldKeys>,
 }
 
 impl HotCbc256 {
     /// Build the cipher (round-key expansion happens here, once).
+    #[cfg(all(target_arch = "aarch64", not(miri)))]
+    pub fn new(key: &[u8; 32], iv: &[u8; 16]) -> Self {
+        Self {
+            cipher: Aes256::new(key.into()),
+            iv: *iv,
+            // SAFETY: hardware_accelerated() proved the AES crypto
+            // extensions for this process.
+            fold: if aes::hardware_accelerated() {
+                Some(unsafe { fold::FoldKeys::expand(key) })
+            } else {
+                None
+            },
+        }
+    }
+
+    /// Build the cipher (round-key expansion happens here, once) — non-aarch64.
+    #[cfg(not(all(target_arch = "aarch64", not(miri))))]
     pub fn new(key: &[u8; 32], iv: &[u8; 16]) -> Self {
         Self {
             cipher: Aes256::new(key.into()),
@@ -106,6 +139,15 @@ impl HotCbc256 {
             return Err(LockzippyError::InvalidCiphertextLength(buf.len()));
         }
         if !buf.is_empty() {
+            #[cfg(all(target_arch = "aarch64", not(miri)))]
+            if let Some(fold_keys) = &self.fold {
+                // SAFETY: fold keys exist only when the AES crypto extensions
+                // were detected at construction; `buf` is exclusively mutable.
+                unsafe { fold::encrypt_folded(buf, fold_keys, &self.iv) };
+                self.iv.copy_from_slice(&buf[buf.len() - 16..]);
+                return Ok(());
+            }
+
             self.cipher.encrypt_with_backend(HotChainEnclosure {
                 buf,
                 chain: self.iv,
