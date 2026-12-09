@@ -250,7 +250,7 @@ in-tree pure-Rust hook.** Grid rows (two passes, medians):
 
 Residual accounting vs the asm ceiling: ours-hot 11.34-11.37 ns/block vs
 oracle 11.08-11.19 ns/block = **~0.3 ns/block (≈1 machine cycle)** — inside
-the run-to-run noise band of interleaved medians (openssl min 11.48-11.56;
+the run-to-run noise band of interleaved medians (openssl min 11.53-11.56 (E2 correction 2026-12-09: the receipt text said 11.48-11.56; the cited logs study/raw/lockzippy-grid3-pass{1,2}.log hold 11.53/11.56);
 ours min 11.85-11.87). Pass-1/pass-2 medians agree to ±0.2%. The audit's
 tie band (0.93-1.01, measured for mbedTLS) is listed for reference; the
 honest statement is: ours is at the band, ~0.3 ns/block of scheduling slack
