@@ -28,7 +28,7 @@ trap 'rmdir /tmp/jz-fleet/bench.lock 2>/dev/null || true' EXIT
 for PASS in 1 2; do
   LOG=study/raw/lockzippy-grid3-pass$PASS.log
   {
-    date -u +"# grid3 pass $PASS  $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    date -u +"# grid3 pass $PASS  $(date -u +%Y-%m-%dT%H:%M:%SZ)  loadavg=$(cat /proc/loadavg | cut -d' ' -f1-3)  box=$(uname -m)"
     taskset -c 3 "$BIN" kdf 7zippy-census 19 "$KD"
     taskset -c 3 "$BIN" cbc-dec "$CT" "$CD"
     taskset -c 3 "$BIN" cbc-enc "$CT" "$CD"
