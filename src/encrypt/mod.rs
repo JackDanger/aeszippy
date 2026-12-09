@@ -24,6 +24,10 @@
 use crate::decrypt::derive_key;
 use crate::error::{LockzippyError, LockzippyResult};
 
+mod cbc_hot;
+
+pub use cbc_hot::{encrypt_aes256_cbc_in_place_hot, HotCbc256};
+
 use aes::Aes256;
 use cbc::Encryptor;
 use cipher::{block_padding::NoPadding, block_padding::ZeroPadding, BlockModeEncrypt, KeyIvInit};

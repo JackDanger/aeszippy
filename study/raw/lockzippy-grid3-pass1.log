@@ -1,0 +1,18 @@
+# grid3 pass 1  2026-12-09T05:17:12Z  loadavg=1.66 2.01 2.23  box=aarch64
+kdf pw=7zippy-census power=19 reps=9
+  ours    median=16.63ms min=16.59 max=16.71
+  openssl median=19.62ms min=19.59 max=27.17
+  mbedtls median=65.90ms min=65.87 max=65.98
+cbc-dec bytes=16777216 reps=7 file=/tmp/lockzippy-conf/cbc16m.bin
+  ours-vec  median=2.88ms min=2.87 max=9.71   5824MB/s
+  ours-inplace median=2.17ms min=2.16 max=2.18   7714MB/s
+  openssl   median=2.93ms min=2.91 max=2.97   5723MB/s
+  mbedtls   median=7.80ms min=7.79 max=7.83   2150MB/s
+  tiny-aes  median=808.64ms min=808.29 max=828.18     21MB/s
+cbc-enc bytes=16777216 reps=7 file=/tmp/lockzippy-conf/cbc16m.bin
+  ours-vec  median=17.51ms min=17.26 max=24.25    958MB/s
+  ours-inplace median=16.22ms min=16.19 max=16.36   1035MB/s
+  ours-hot  median=11.93ms min=11.87 max=12.00   1406MB/s
+  openssl   median=11.62ms min=11.53 max=11.82   1443MB/s
+  mbedtls   median=17.32ms min=17.25 max=17.57    969MB/s
+  tiny-aes  median=456.64ms min=456.37 max=460.49     37MB/s

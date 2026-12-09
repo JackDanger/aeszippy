@@ -15,7 +15,9 @@
 use std::time::Instant;
 
 use lockzippy::decrypt::{decrypt_aes256_cbc, decrypt_aes256_cbc_in_place, derive_key};
-use lockzippy::encrypt::{encrypt_aes256_cbc, encrypt_aes256_cbc_in_place};
+use lockzippy::encrypt::{
+    encrypt_aes256_cbc, encrypt_aes256_cbc_in_place, encrypt_aes256_cbc_in_place_hot,
+};
 use lockzippy::ffi_anchor as anchor;
 
 fn stats(mut v: Vec<f64>) -> (f64, f64, f64) {
@@ -248,13 +250,24 @@ fn section_cbc(dec: bool, path: &str, reps: usize) {
         d_ours,
         "byte-identity: in-place encrypt != Vec API"
     );
+    // The hot-path production entry must match the Vec API byte-for-byte.
+    let mut ct_hot = vec![0u8; ct.len()];
+    ct_hot.copy_from_slice(&ct);
+    encrypt_aes256_cbc_in_place_hot(&mut ct_hot, ct.len(), &key, &iv).expect("our encrypt hot");
+    assert_eq!(
+        fnv(&ct_hot),
+        d_ours,
+        "byte-identity: hot encrypt != Vec API"
+    );
 
     // ours-vec carries the fresh alloc + init + copy of the plain API;
     // ours-inplace encrypts straight over a reused buffer whose plaintext is
     // reloaded OUTSIDE the timed call (matched with the C anchors).
+    // ours-hot is the schedule-hoisted single-closure entry (src/encrypt/cbc_hot.rs).
     let mut inplace_buf = vec![0u8; ct.len()];
     let mut ours = Vec::with_capacity(reps);
     let mut ours_ip = Vec::with_capacity(reps);
+    let mut ours_hot = Vec::with_capacity(reps);
     let mut ossl = Vec::with_capacity(reps);
     let mut mbed = Vec::with_capacity(reps);
     let mut tiny = Vec::with_capacity(reps);
@@ -265,6 +278,10 @@ fn section_cbc(dec: bool, path: &str, reps: usize) {
         inplace_buf.copy_from_slice(&ct);
         ours_ip.push(timed_ms(|| {
             encrypt_aes256_cbc_in_place(&mut inplace_buf, ct.len(), &key, &iv).unwrap();
+        }));
+        inplace_buf.copy_from_slice(&ct);
+        ours_hot.push(timed_ms(|| {
+            encrypt_aes256_cbc_in_place_hot(&mut inplace_buf, ct.len(), &key, &iv).unwrap();
         }));
         ossl.push(timed_ms(|| {
             anchor::ossl_cbc_enc(&ct, &key, &iv, &mut ct_ossl);
@@ -280,6 +297,7 @@ fn section_cbc(dec: bool, path: &str, reps: usize) {
     for (engine, s, _d) in [
         ("ours-vec", stats(ours), d_ours),
         ("ours-inplace", stats(ours_ip), d_ours),
+        ("ours-hot", stats(ours_hot), d_ours),
         ("openssl", stats(ossl), d_ours),
         ("mbedtls", stats(mbed), d_ours),
         ("tiny-aes", stats(tiny), d_ours),

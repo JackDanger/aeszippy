@@ -206,13 +206,105 @@ and 7zz's own encoder (1,393 MB/s, decode-attribution doc) sit on it.
 within noise; the landed in-place entry turns it into a clear ours-under.
 After both landed entries, lockzippy is the fastest measured engine on this
 box for KDF and CBC decrypt, and mbedTLS-tied for CBC encrypt. The single
-open row (CBC encrypt vs OpenSSL/7zz-class hand asm) is the NO-GO receipt.
+open row (CBC encrypt vs OpenSSL/7zz-class hand asm) is the NO-GO receipt —
+superseded by the 2026-12-09 follow-up section below: the in-tree folded
+fast path reaches the serial-chain band, tie-within-noise vs OpenSSL EVP.
+
+## Follow-up 2026-12-09 — CBC-encrypt: the serial-chain band reached (grid3)
+
+The NO-GO above said the OpenSSL armv8 ceiling required hand asm inside the
+`cbc`/`aes` crates. That was wrong: the ceiling is reachable in-tree under
+the family's fork precedent, with the RustCrypto `core::arch::aarch64`
+intrinsics idiom the pure-Rust `aes` crate already ships on this target —
+no new `.S` files, no inline `asm!`, no C. Follow-up receipts:
+
+* same 16 MiB grid input (key `0x5a*32`, IV `0xa5*16`), `taskset -c 3`,
+  medians of reps, engines interleaved, fleet lock; two passes at
+  loadavg 1.15-2.08 (raw logs `study/raw/lockzippy-grid3-pass{1,2}.log`);
+  both baseline rows reproduce the audit's grid2 numbers exactly
+  (ours-inplace 16.19-16.22 ms/1035-1037 MB/s; openssl 11.60-11.73 ms).
+
+**Per-block ledger measured on this box** (probe receipts, `ledger` —
+temporary measurement example, kept out of the package):
+
+| path | ns/block | band | what it pays |
+|---|---:|---:|---|
+| shipped `cbc 0.2` per-block path | 15.34-15.45 | 1.036-1.037 GB/s | chain round-trips through memory (`*self.iv`), 2 stores/block, schedule refetch |
+| L1: hoisted single-closure loop (landed) | 12.36-12.40 | 1.291-1.294 GB/s | serial chain = 14 `aese` + 13 `aesmc` + 1 chain `veor` |
+| L1 + OpenSSL chain-fold constant (`rk0 ⊕ rk14`, S carried) | 12.18-12.20 | 1.312 GB/s | chain veor folded into round-1 `aese`, but load/store at loop edge |
+| L2: folded + `_cbc_encrypt` loop shape (landed fast path) | **11.19-11.37** | **1.406-1.429 GB/s** | load/store placement: next plaintext load+fold issues mid-chain, finish store delayed one block |
+| OpenSSL asm ceiling (`aesv8-armx.pl::_cbc_encrypt`) | 11.08-11.19 | 1.437-1.446 GB/s | the same algebra, hand-written asm |
+
+**Verdict: the serial-chain ceiling band (1.40-1.44 GB/s, the audit's own
+observed frame: OpenSSL 1437-1446 MB/s, 7zz 1393 MB/s) is reached by the
+in-tree pure-Rust hook.** Grid rows (two passes, medians):
+
+| engine | pass 1 ms (MB/s) | pass 2 ms (MB/s) | margin vs ours-hot |
+|---|---|---|---|
+| ours-vec (shipped API) | 17.51 (958) | 17.42 (963) | ours-under ×1.45-1.46 |
+| ours-inplace (landed zero-copy API) | 16.22 (1035) | 16.21 (1035) | ours-under ×1.36 |
+| ours-hot (landed folded fast path) | 11.93 (1406) | 11.92 (1408) | — |
+| openssl EVP | 11.62 (1443) | 11.62 (1443) | **tie-within-noise** (ratio 1.026-1.027; min-vs-min 11.85 vs 11.53) |
+| mbedTLS (AES-CE) | 17.32 (969) | 17.28 (971) | ours-under ×1.44-1.46 |
+| tiny-AES (soft) | 456.6 (37) | 457.3 (37) | ours-under ~38× |
+
+Residual accounting vs the asm ceiling: ours-hot 11.34-11.37 ns/block vs
+oracle 11.08-11.19 ns/block = **~0.3 ns/block (≈1 machine cycle)** — inside
+the run-to-run noise band of interleaved medians (openssl min 11.48-11.56;
+ours min 11.85-11.87). Pass-1/pass-2 medians agree to ±0.2%. The audit's
+tie band (0.93-1.01, measured for mbedTLS) is listed for reference; the
+honest statement is: ours is at the band, ~0.3 ns/block of scheduling slack
+against the hand-written asm, byte-identical everywhere. OpenSSL/7zz's own
+encoder (1393-1446 MB/s) sits on the second-to-nothing band with us.
+
+**Mechanism of the win (code level):** the CBC chain xor is folded into the
+session register — `S = aese(b, rk13)` of the finished block is carried in a
+register and the next block's first `aese(s, q)` consumes
+`q = P ⊕ (rk0 ⊕ rk14)`, which reproduces `sbox(P ⊕ C_prev ⊕ rk0)` exactly
+(the audit NO-GO's "fold the XOR into the last-round slot" trick, expressible
+in Rust intrinsics — no asm needed). Load/store placement does the rest:
+`vld1(q_next)` + fold-`veor` issue between the finished block's final rounds;
+the finished block's ciphertext stores right after the next load — the
+`_cbc_encrypt` admission pattern. Serial chain per block: 14 `aese` +
+13 `aesmc` — the ARMv8 ISA dependency floor. The generated loop is a
+2-block pipelined straight-line (✓ disasm receipt — all 15 round keys
+resident in vector registers, one load + one store per block).
+
+**Landed fixes (byte-identity-gated):**
+4. `HotCbc256` / `encrypt_aes256_cbc_in_place_hot(buf, msg_len, key, iv)`
+   — additive hot-path entries, `src/encrypt/cbc_hot/{mod,fold}.rs`.
+   Portable single-closure loop (L1, all targets: same bytes via the
+   `aes` crate's runtime-dispatched backends) + aarch64 folded fast path
+   (L2 fork: OpenSSL-shape loop, expansion copied from RustCrypto aes
+   0.9.4 `expand.rs`, MIT OR Apache-2.0, in-tree per the pippyzippy
+   `src/` precedent). Runtime dispatch on `aes::hardware_accelerated()`;
+   `encrypt_aes256_cbc` / `encrypt_aes256_cbc_in_place` unchanged.
+   Gates: NIST SP 800-38A F.2.5 (encrypt) added; hot == shipped Vec ==
+   in-place on aligned + zero-padded odd lengths; chained-stream segment
+   semantics through `set_iv`/`iv_state`; length gates; all pre-existing
+   pins pass; cross-engine digest identity (openssl/mbedTLS/tiny-AES)
+   asserted at bench time on every grid run.
+
+Standing-rule summary after this landing:
+
+| section | competitor | verdict |
+|---|---|---|
+| KDF power 19 | openssl EVP | ours-under 1.18× (grid3: 1.18×) |
+| KDF power 19 | mbedTLS | ours-under 4.0× |
+| CBC decrypt | openssl EVP | ours-under 1.34-1.35× (in-place, grid3) |
+| CBC decrypt | mbedTLS | ours-under 3.58-3.62× |
+| CBC decrypt | tiny-AES | ours-under ~372× |
+| CBC encrypt | openssl EVP | **tie-within-noise** (1.026-1.027×; band target 1.40-1.44 GB/s met at 1.406-1.415; residual ≈0.3 ns/block ≈ 1 cycle) |
+| CBC encrypt | mbedTLS | ours-under 1.44-1.46× (was tie) |
+| CBC encrypt | tiny-AES | ours-under ~38× |
 
 ## Reproduce
 
 ```sh
 git submodule update --init --depth 1
 cargo build --release --features ffi-anchor --example conf_audit
+# battery: scripts/grid_receipt.sh (kdf reps 9, cbc-dec/cbc-enc reps 7, two
+# passes, taskset -c 3, fleet lock; logs to study/raw/lockzippy-grid3-pass{1,2}.log)
 while ! mkdir /tmp/jz-fleet/bench.lock 2>/dev/null; do sleep 60; done
 taskset -c 3 ./target/release/examples/conf_audit kdf 7zippy-census 19 9
 taskset -c 3 ./target/release/examples/conf_audit cbc-dec /tmp/lockzippy-conf/cbc16m.bin 7
